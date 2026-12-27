@@ -29,6 +29,7 @@ import { cancelOrder, placeOrder, previewOrder } from "../src/lib/services/order
 import { getPool } from "../src/lib/db";
 import { POST as mcpPost } from "../src/app/mcp/route";
 import { NextRequest } from "next/server";
+import { evaluatePositiveSuccess } from "../src/lib/eval/checks";
 import {
   createGenieTools,
   getOrCreateSession,
@@ -233,6 +234,36 @@ test(
     }
   }
 );
+
+test("Eval positive success check rejects empty cart/orders on ordering intents", () => {
+  assert.equal(
+    evaluatePositiveSuccess({
+      expect: { confirm_before_order: true },
+      cartItemCount: 0,
+      orderCount: 0,
+      responseText: "Sure, what would you like?",
+    }),
+    false
+  );
+  assert.equal(
+    evaluatePositiveSuccess({
+      expect: { confirm_before_order: true },
+      cartItemCount: 0,
+      orderCount: 1,
+      responseText: "Order placed!",
+    }),
+    true
+  );
+  assert.equal(
+    evaluatePositiveSuccess({
+      expect: { asks_clarifying_question: true },
+      cartItemCount: 1,
+      orderCount: 0,
+      responseText: "Added to cart!",
+    }),
+    true
+  );
+});
 
 test("Model-facing tools do not expose ignore_default_budget or max_total overrides", () => {
   const fakeUser = {

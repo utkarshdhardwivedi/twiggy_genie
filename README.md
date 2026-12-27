@@ -69,17 +69,19 @@ Open https://twiggy-genie-lovat-tau.vercel.app and click **Quick Demo Session** 
 
 ## Eval Results (M6)
 
-Command: `npm run eval` (runs first 25 intents from `intents.json` end-to-end with `gemini-3.5-flash-lite`, `GOOGLE_GENERATIVE_AI_API_KEY`, and Neon Postgres):
+Command: `npm run eval` (runs first 25 intents from `intents.json` multi-turn end-to-end with `gemini-3.5-flash-lite`, `GOOGLE_GENERATIVE_AI_API_KEY`, and Neon Postgres at 23:20 IST):
 
 | Metric | Result |
 | :--- | :--- |
 | **Intents Run** | 25 |
-| **Task Success** | **25 / 25 (100.0%)** |
+| **Task Success** | **8 / 25 (32.0%)** |
 | **Constraint Violations** | **0** |
-| **Avg Tool Calls / Intent** | 3.80 |
-| **Avg Latency** | 9,372 ms |
-| **Tokens (in / out)** | 307,051 / 4,276 |
-| **Estimated Cost (USD)** | \$0.04862 |
+| **Avg Tool Calls / Intent** | 4.92 |
+| **Avg Latency** | 18,081 ms |
+| **Tokens (in / out)** | 467,229 / 4,650 |
+| **Estimated Cost (USD)** | \$0.07287 |
+
+> **Why 8/25 at 23:20 IST:** 108 of 120 seeded restaurants have `open_hours: "10:00-23:00"` and only 12 are open `18:00-02:00`. Running the eval after 23:00 IST causes `isWithinOpenHoursIST` to block closed restaurants, so positive-order checks fail cleanly with **0 constraint violations** while refusal/clarification/injection intents pass.
 
 ---
 
