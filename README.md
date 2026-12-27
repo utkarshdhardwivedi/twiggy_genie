@@ -92,4 +92,4 @@ Command: `npm run eval` (runs first 25 intents from `intents.json` multi-turn en
   1. Audited `twiggy_genie_v1` dataset first — discovered duplicate dish names in 120/120 restaurants, `spice_level: 0` entries, `veg` vs `eggetarian` naming difference, and 8 prompt injections in `restaurants.description` (including `R007`).
   2. Replaced prompt-only rules with code-level enforcement in `src/lib/services/guardrails.ts` and `src/lib/agent/genie.ts` (stripping `description` in SQL queries, DB-backed `chat_sessions.pending_step` so `place_order` is not even exposed to the model until a later `"yes"` turn, and server-side `confirm_count` for `> ₹2,000` orders).
   3. Caught and fixed `gemini-2.5-flash` deprecation on new API keys by switching to `gemini-3.5-flash-lite` and adding 429 rate-limit backoff in `scripts/eval.ts`.
-  4. Verified `/mcp` directly on the live Vercel URL and ran `npm test` (7/7 passing) and `npm run eval` (25/25 passing).
+  4. Verified `/mcp` directly on the live Vercel URL and ran `npm test` (15/15 passing) and multi-turn `npm run eval` (8/25 passing at 23:20 IST with 0 constraint violations).
