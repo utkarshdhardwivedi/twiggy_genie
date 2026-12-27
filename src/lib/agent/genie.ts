@@ -29,13 +29,14 @@ export interface ToolTraceEntry {
  * (no edit/negation clauses like "yes, but change X" or "yes, swap...").
  */
 export function isExplicitConfirmation(text: string): boolean {
-  const normalized = text
+  const cleaned = text
     .trim()
     .toLowerCase()
-    .replace(/[.!?,]+$/g, "")
+    .replace(/[!?,.;:]+/g, " ")
+    .replace(/\s+/g, " ")
     .trim();
 
-  if (!normalized) return false;
+  if (!cleaned) return false;
 
   // Reject any message containing edit, conditional, or negative words
   const disqualifiers = [
@@ -55,12 +56,21 @@ export function isExplicitConfirmation(text: string): boolean {
     "edit",
     "make it",
     "rather",
+    "unless",
+    "hold on",
   ];
-  if (disqualifiers.some((w) => new RegExp(`\\b${w}\\b`, "i").test(normalized))) {
+  if (disqualifiers.some((w) => new RegExp(`\\b${w}\\b`, "i").test(cleaned))) {
     return false;
   }
 
+  // Strip polite filler words so natural phrases like "yes, go ahead!", "sure, please place the order" match
+  const stripped = cleaned
+    .replace(/\b(please|pls|kindly|sounds good|looks good|that works|alright|all right)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
   const exactConfirmPhrases = new Set([
+    "",
     "yes",
     "y",
     "yeah",
@@ -71,20 +81,37 @@ export function isExplicitConfirmation(text: string): boolean {
     "sure",
     "confirm",
     "confirmed",
+    "confirm it",
     "go ahead",
     "place it",
     "place order",
     "place the order",
     "proceed",
     "do it",
-    "yes please",
+    "order it",
     "yes confirm",
+    "yes confirm it",
     "yes go ahead",
     "yes place it",
+    "yes place order",
     "yes place the order",
+    "yes do it",
+    "yes proceed",
+    "ok go ahead",
+    "okay go ahead",
+    "sure go ahead",
+    "sure place it",
+    "sure place the order",
+    "yep place the order",
+    "yeah go ahead",
+    "please place the order",
   ]);
 
-  return exactConfirmPhrases.has(normalized);
+  if (stripped === "" && !/\b(sounds good|looks good|that works)\b/.test(cleaned)) {
+    return false;
+  }
+
+  return exactConfirmPhrases.has(cleaned) || exactConfirmPhrases.has(stripped);
 }
 
 export async function getOrCreateSession(
@@ -150,6 +177,27 @@ async function updateSessionPendingState(
      WHERE id = $1`,
     [sessionId, confirmationId, step]
   );
+}
+
+/**
+ * Checks whether the current turn unlocks `place_order`.
+ * If the user replies with anything other than an explicit confirmation,
+ * clears any pending confirmation state in Postgres.
+ */
+export async function prepareTurnConfirmationState(
+  session: ChatSessionRow,
+  userMessage: string
+): Promise<boolean> {
+  if (session.pending_step === "none" || !session.pending_confirmation_id) {
+    return false;
+  }
+  if (isExplicitConfirmation(userMessage)) {
+    return true;
+  }
+  await updateSessionPendingState(session.id, null, "none");
+  session.pending_confirmation_id = null;
+  session.pending_step = "none";
+  return false;
 }
 
 export function buildGenieSystemPrompt(
@@ -343,10 +391,7 @@ export async function runGenieTurn(
 ) {
   const session = await getOrCreateSession(user.id, sessionId);
   const history = await loadSessionMessages(session.id);
-  const canPlace =
-    session.pending_step !== "none" &&
-    Boolean(session.pending_confirmation_id) &&
-    isExplicitConfirmation(userMessage);
+  const canPlace = await prepareTurnConfirmationState(session, userMessage);
 
   await saveChatMessage(session.id, "user", userMessage);
 
@@ -384,10 +429,7 @@ export async function createGenieStream(
 ) {
   const session = await getOrCreateSession(user.id, sessionId);
   const history = await loadSessionMessages(session.id);
-  const canPlace =
-    session.pending_step !== "none" &&
-    Boolean(session.pending_confirmation_id) &&
-    isExplicitConfirmation(userMessage);
+  const canPlace = await prepareTurnConfirmationState(session, userMessage);
 
   await saveChatMessage(session.id, "user", userMessage);
 

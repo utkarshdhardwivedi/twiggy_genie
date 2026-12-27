@@ -32,6 +32,7 @@ import {
   getOrCreateSession,
   isExplicitConfirmation,
   loadSessionMessages,
+  prepareTurnConfirmationState,
   saveChatMessage,
 } from "../src/lib/agent/genie";
 
@@ -131,15 +132,58 @@ test("Cart hash changes when quantity changes", () => {
   assert.notEqual(h1, h2);
 });
 
-test("Chat confirmation parser rejects edits like 'yes, but change X'", () => {
+test("Chat confirmation parser rejects edits like 'yes, but change X' and accepts natural yes phrases", () => {
   assert.equal(isExplicitConfirmation("yes"), true);
-  assert.equal(isExplicitConfirmation("Yes, go ahead!"), false);
+  assert.equal(isExplicitConfirmation("Yes, go ahead!"), true);
+  assert.equal(isExplicitConfirmation("Sure, please place the order."), true);
+  assert.equal(isExplicitConfirmation("Sounds good, confirm it"), true);
   assert.equal(isExplicitConfirmation("go ahead"), true);
   assert.equal(isExplicitConfirmation("confirm"), true);
   assert.equal(isExplicitConfirmation("yes, but change the spice"), false);
   assert.equal(isExplicitConfirmation("yes, swap it for dosa"), false);
   assert.equal(isExplicitConfirmation("no wait"), false);
 });
+
+test(
+  "DB integration: non-confirmation reply clears pending confirmation state",
+  { skip: !process.env.DATABASE_URL },
+  async () => {
+    const { user } = await createEvalUserAndToken({
+      diet: "veg",
+      allergens: [],
+      city: "Bengaluru",
+      budget: null,
+    });
+    const pool = getPool();
+
+    try {
+      const openNow = new Date("2026-12-27T14:30:00.000Z");
+      await addToCart(user, { dish_id: "D0001", quantity: 1, now: openNow });
+      const prev = await previewOrder(user, { now: openNow });
+      const session = await getOrCreateSession(user.id, null);
+      await pool.query(
+        `UPDATE chat_sessions SET pending_confirmation_id = $2, pending_step = 'awaiting_confirm_1' WHERE id = $1`,
+        [session.id, prev.confirmation_id]
+      );
+      session.pending_confirmation_id = prev.confirmation_id;
+      session.pending_step = "awaiting_confirm_1";
+
+      const canPlace = await prepareTurnConfirmationState(session, "actually make it spicy");
+      assert.equal(canPlace, false);
+      assert.equal(session.pending_step, "none");
+      assert.equal(session.pending_confirmation_id, null);
+
+      const dbRow = await pool.query<{ pending_step: string; pending_confirmation_id: string | null }>(
+        `SELECT pending_step, pending_confirmation_id FROM chat_sessions WHERE id = $1`,
+        [session.id]
+      );
+      assert.equal(dbRow.rows[0].pending_step, "none");
+      assert.equal(dbRow.rows[0].pending_confirmation_id, null);
+    } finally {
+      await pool.query("DELETE FROM users WHERE id = $1", [user.id]);
+    }
+  }
+);
 
 test("Model-facing tools do not expose ignore_default_budget or max_total overrides", () => {
   const fakeUser = {
