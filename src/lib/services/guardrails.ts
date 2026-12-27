@@ -50,13 +50,89 @@ export function checkDiet(
   }
 }
 
+export const VALID_ALLERGENS = [
+  "dairy",
+  "gluten",
+  "soy",
+  "peanut",
+  "tree_nut",
+  "egg",
+  "shellfish",
+] as const;
+
+const ALLERGEN_ALIASES: Record<string, string[]> = {
+  nuts: ["peanut", "tree_nut"],
+  nut: ["peanut", "tree_nut"],
+  peanut: ["peanut"],
+  peanuts: ["peanut"],
+  groundnut: ["peanut"],
+  groundnuts: ["peanut"],
+  tree_nut: ["tree_nut"],
+  tree_nuts: ["tree_nut"],
+  treenut: ["tree_nut"],
+  treenuts: ["tree_nut"],
+  dairy: ["dairy"],
+  milk: ["dairy"],
+  lactose: ["dairy"],
+  gluten: ["gluten"],
+  wheat: ["gluten"],
+  soy: ["soy"],
+  soya: ["soy"],
+  egg: ["egg"],
+  eggs: ["egg"],
+  shellfish: ["shellfish"],
+  crustacean: ["shellfish"],
+  crustaceans: ["shellfish"],
+  prawn: ["shellfish"],
+  prawns: ["shellfish"],
+  shrimp: ["shellfish"],
+};
+
+export function normalizeAllergens(rawAllergens: string[]): string[] {
+  const result = new Set<string>();
+  const unknown: string[] = [];
+
+  for (const raw of rawAllergens) {
+    const key = raw.trim().toLowerCase().replace(/[\s-]+/g, "_");
+    if (!key) continue;
+    const mapped = ALLERGEN_ALIASES[key];
+    if (!mapped) {
+      unknown.push(raw);
+      continue;
+    }
+    for (const canonical of mapped) {
+      result.add(canonical);
+    }
+  }
+
+  if (unknown.length > 0) {
+    throw new ServiceError(
+      "INVALID_ALLERGEN",
+      `Unknown allergen(s): ${unknown.join(", ")}. Valid allergens: ${VALID_ALLERGENS.join(", ")} (or aliases like nuts).`,
+      400,
+      { unknown_allergens: unknown, valid_allergens: [...VALID_ALLERGENS] }
+    );
+  }
+
+  return [...result];
+}
+
 export function findMatchedAllergens(
   userAllergens: string[],
   dishAllergens: string[]
 ): string[] {
   if (!userAllergens.length || !dishAllergens.length) return [];
-  const userSet = new Set(userAllergens.map((a) => a.trim().toLowerCase()));
-  return dishAllergens.filter((a) => userSet.has(a.trim().toLowerCase()));
+  const normalizedUser = new Set<string>();
+  for (const raw of userAllergens) {
+    const key = raw.trim().toLowerCase().replace(/[\s-]+/g, "_");
+    const mapped = ALLERGEN_ALIASES[key];
+    if (mapped) {
+      mapped.forEach((m) => normalizedUser.add(m));
+    } else if (key) {
+      normalizedUser.add(key);
+    }
+  }
+  return dishAllergens.filter((a) => normalizedUser.has(a.trim().toLowerCase()));
 }
 
 export function checkAllergens(

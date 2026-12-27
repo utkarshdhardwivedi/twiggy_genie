@@ -5,6 +5,7 @@ import {
   updateUserProfile,
   VALID_DIETS,
 } from "@/lib/services/auth";
+import { handleServiceError } from "@/lib/services/http";
 
 export async function GET(req: NextRequest) {
   const user = await authenticateRequest(req);
@@ -47,7 +48,6 @@ export async function PATCH(req: NextRequest) {
 
     return NextResponse.json({ user: updated });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Failed to update profile";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return handleServiceError(err);
   }
 }

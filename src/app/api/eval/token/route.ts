@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createEvalUserAndToken, Diet, VALID_DIETS } from "@/lib/services/auth";
+import { handleServiceError } from "@/lib/services/http";
 
 export async function POST(req: NextRequest) {
   try {
@@ -36,7 +37,6 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ token });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Failed to create eval token";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return handleServiceError(err);
   }
 }

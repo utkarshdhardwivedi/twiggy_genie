@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { NextRequest } from "next/server";
 import { getPool } from "@/lib/db";
+import { normalizeAllergens } from "./guardrails";
 
 export type Diet = "veg" | "jain" | "eggetarian" | "nonveg";
 
@@ -88,7 +89,7 @@ export async function createEvalUserAndToken(input: {
   const pool = getPool();
   const city = normalizeCity(input.city);
   const coords = getCityCoords(city);
-  const allergens = input.allergens.map((a) => a.trim().toLowerCase()).filter(Boolean);
+  const allergens = normalizeAllergens(input.allergens);
   const budget =
     typeof input.budget === "number" && Number.isFinite(input.budget) && input.budget > 0
       ? Math.round(input.budget)
@@ -125,7 +126,7 @@ export async function signupUser(input: {
     typeof input.lat === "number" && typeof input.lng === "number"
       ? { lat: input.lat, lng: input.lng }
       : getCityCoords(city);
-  const allergens = (input.allergens ?? []).map((a) => a.trim().toLowerCase()).filter(Boolean);
+  const allergens = normalizeAllergens(input.allergens ?? []);
   const passwordHash = hashPassword(input.password);
   const budget =
     typeof input.default_budget === "number" &&
@@ -238,7 +239,7 @@ export async function updateUserProfile(
 
   const allergens =
     patch.allergens !== undefined
-      ? patch.allergens.map((a) => a.trim().toLowerCase()).filter(Boolean)
+      ? normalizeAllergens(patch.allergens)
       : current.allergens;
 
   const defaultBudget =

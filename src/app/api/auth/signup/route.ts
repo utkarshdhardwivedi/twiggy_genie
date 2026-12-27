@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Diet, signupUser, VALID_DIETS } from "@/lib/services/auth";
+import { ServiceError } from "@/lib/services/guardrails";
 
 export async function POST(req: NextRequest) {
   try {
@@ -49,6 +50,12 @@ export async function POST(req: NextRequest) {
     });
     return res;
   } catch (err: unknown) {
+    if (err instanceof ServiceError) {
+      return NextResponse.json(
+        { error: err.message, code: err.code, details: err.details },
+        { status: err.status }
+      );
+    }
     const pgErr = err as { code?: string; message?: string };
     if (pgErr?.code === "23505") {
       return NextResponse.json({ error: "Email already registered" }, { status: 409 });
