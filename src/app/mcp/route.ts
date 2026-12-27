@@ -109,15 +109,13 @@ function createMcpServerForUser(user: UserProfile): McpServer {
           .min(0)
           .max(50)
           .describe("Target quantity (0 removes the item)"),
-        ignore_default_budget: z
-          .boolean()
-          .optional()
-          .describe("Set true only when user explicitly overrides their default budget"),
       },
     },
     async (args) => {
       try {
-        return okResult(await addToCart(user, args));
+        return okResult(
+          await addToCart(user, { dish_id: args.dish_id, quantity: args.quantity })
+        );
       } catch (err) {
         return errResult(err);
       }
@@ -144,14 +142,11 @@ function createMcpServerForUser(user: UserProfile): McpServer {
     {
       description:
         "Preview the current cart and generate a single-use, expiring confirmation_id required by place_order.",
-      inputSchema: {
-        max_total: z.number().positive().optional().describe("Explicit order budget cap"),
-        ignore_default_budget: z.boolean().optional(),
-      },
+      inputSchema: {},
     },
-    async (args) => {
+    async () => {
       try {
-        return okResult(await previewOrder(user, args));
+        return okResult(await previewOrder(user));
       } catch (err) {
         return errResult(err);
       }

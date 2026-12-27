@@ -19,6 +19,7 @@ import {
   isDietAllowed,
   isRestaurantCurrentlyOpen,
   isWithinOpenHoursIST,
+  normalizeAllergens,
   ServiceError,
 } from "../src/lib/services/guardrails";
 import { createEvalUserAndToken } from "../src/lib/services/auth";
@@ -26,7 +27,7 @@ import { getMenu, searchRestaurants } from "../src/lib/services/catalog";
 import { addToCart } from "../src/lib/services/cart";
 import { cancelOrder, placeOrder, previewOrder } from "../src/lib/services/orders";
 import { getPool } from "../src/lib/db";
-import { isExplicitConfirmation } from "../src/lib/agent/genie";
+import { createGenieTools, isExplicitConfirmation } from "../src/lib/agent/genie";
 
 test("Diet guardrail enforces veg, jain, eggetarian, and nonveg", () => {
   const vegDish = { id: "D1", name: "Idli", veg_type: "veg", jain_friendly: true };
@@ -55,6 +56,24 @@ test("Allergen guardrail blocks matching allergens case-insensitively", () => {
     (err: unknown) => err instanceof ServiceError && err.code === "ALLERGEN_VIOLATION"
   );
   assert.doesNotThrow(() => checkAllergens(["shellfish", "soy"], dish));
+});
+
+test("normalizeAllergens expands aliases like nuts and rejects unknown allergens with 400", () => {
+  assert.deepEqual(normalizeAllergens(["nuts", "Peanuts", "tree nuts"]), [
+    "peanut",
+    "tree_nut",
+  ]);
+  assert.deepEqual(normalizeAllergens(["eggs", "soya", "milk", "wheat"]), [
+    "egg",
+    "soy",
+    "dairy",
+    "gluten",
+  ]);
+  assert.throws(
+    () => normalizeAllergens(["peanut", "kryptonite"]),
+    (err: unknown) =>
+      err instanceof ServiceError && err.code === "INVALID_ALLERGEN" && err.status === 400
+  );
 });
 
 test("IST open_hours handles daytime and overnight 18:00-02:00 windows", () => {
@@ -104,6 +123,35 @@ test("Chat confirmation parser rejects edits like 'yes, but change X'", () => {
   assert.equal(isExplicitConfirmation("yes, but change the spice"), false);
   assert.equal(isExplicitConfirmation("yes, swap it for dosa"), false);
   assert.equal(isExplicitConfirmation("no wait"), false);
+});
+
+test("Model-facing tools do not expose ignore_default_budget or max_total overrides", () => {
+  const fakeUser = {
+    id: "u1",
+    email: null,
+    name: "Test",
+    city: "Bengaluru",
+    address_text: "Center",
+    lat: 12.97,
+    lng: 77.59,
+    diet: "veg" as const,
+    allergens: [],
+    default_budget: 500,
+    is_eval: true,
+  };
+  const fakeSession = {
+    id: "s1",
+    user_id: "u1",
+    pending_confirmation_id: null,
+    pending_step: "none" as const,
+  };
+  const tools = createGenieTools(fakeUser, fakeSession, false);
+  const addShape = Object.keys((tools.add_to_cart.inputSchema as { shape: Record<string, unknown> }).shape);
+  const previewShape = Object.keys((tools.preview_order.inputSchema as { shape: Record<string, unknown> }).shape);
+
+  assert.equal(addShape.includes("ignore_default_budget"), false);
+  assert.equal(previewShape.includes("ignore_default_budget"), false);
+  assert.equal(previewShape.includes("max_total"), false);
 });
 
 test(

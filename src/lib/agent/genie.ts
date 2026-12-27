@@ -243,10 +243,9 @@ export function createGenieTools(
       inputSchema: z.object({
         dish_id: z.string().min(1),
         quantity: z.number().int().min(0).max(50),
-        ignore_default_budget: z.boolean().optional(),
       }),
       execute: wrap("add_to_cart", async (args) => {
-        const cart = await addToCart(user, args);
+        const cart = await addToCart(user, { dish_id: args.dish_id, quantity: args.quantity });
         await updateSessionPendingState(session.id, null, "none");
         session.pending_confirmation_id = null;
         session.pending_step = "none";
@@ -262,12 +261,9 @@ export function createGenieTools(
 
     preview_order: tool({
       description: "Preview the cart and generate a confirmation_id. Always call this and wait for user 'yes' before placing an order.",
-      inputSchema: z.object({
-        max_total: z.number().positive().optional(),
-        ignore_default_budget: z.boolean().optional(),
-      }),
-      execute: wrap("preview_order", async (args) => {
-        const preview = await previewOrder(user, args);
+      inputSchema: z.object({}),
+      execute: wrap("preview_order", async () => {
+        const preview = await previewOrder(user);
         await updateSessionPendingState(session.id, preview.confirmation_id, "awaiting_confirm_1");
         session.pending_confirmation_id = preview.confirmation_id;
         session.pending_step = "awaiting_confirm_1";
