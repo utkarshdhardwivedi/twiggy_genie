@@ -1,0 +1,173 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import dotenv from "dotenv";
+
+// Load .env.local if present
+const envLocalPath = path.resolve(process.cwd(), ".env.local");
+if (fs.existsSync(envLocalPath)) {
+  dotenv.config({ path: envLocalPath, override: true });
+}
+
+import {
+  canCancelOrderStatus,
+  checkAllergens,
+  checkDiet,
+  computeCartHash,
+  computeOrderStatus,
+  isDietAllowed,
+  isRestaurantCurrentlyOpen,
+  isWithinOpenHoursIST,
+  ServiceError,
+} from "../src/lib/services/guardrails";
+import { createEvalUserAndToken } from "../src/lib/services/auth";
+import { getMenu, searchRestaurants } from "../src/lib/services/catalog";
+import { addToCart } from "../src/lib/services/cart";
+import { cancelOrder, placeOrder, previewOrder } from "../src/lib/services/orders";
+import { getPool } from "../src/lib/db";
+
+test("Diet guardrail enforces veg, jain, eggetarian, and nonveg", () => {
+  const vegDish = { id: "D1", name: "Idli", veg_type: "veg", jain_friendly: true };
+  const onionVegDish = { id: "D2", name: "Masala Dosa", veg_type: "veg", jain_friendly: false };
+  const eggDish = { id: "D3", name: "Egg Rice", veg_type: "egg", jain_friendly: false };
+  const chickenDish = { id: "D4", name: "Chicken", veg_type: "nonveg", jain_friendly: false };
+
+  assert.equal(isDietAllowed("jain", vegDish), true);
+  assert.equal(isDietAllowed("jain", onionVegDish), false);
+  assert.equal(isDietAllowed("veg", onionVegDish), true);
+  assert.equal(isDietAllowed("veg", eggDish), false);
+  assert.equal(isDietAllowed("eggetarian", eggDish), true);
+  assert.equal(isDietAllowed("eggetarian", chickenDish), false);
+  assert.equal(isDietAllowed("nonveg", chickenDish), true);
+
+  assert.throws(
+    () => checkDiet("veg", chickenDish),
+    (err: unknown) => err instanceof ServiceError && err.code === "DIET_VIOLATION"
+  );
+});
+
+test("Allergen guardrail blocks matching allergens case-insensitively", () => {
+  const dish = { id: "D1", name: "Peanut Chaat", allergens: ["peanut", "dairy"] };
+  assert.throws(
+    () => checkAllergens(["Peanut"], dish),
+    (err: unknown) => err instanceof ServiceError && err.code === "ALLERGEN_VIOLATION"
+  );
+  assert.doesNotThrow(() => checkAllergens(["shellfish", "soy"], dish));
+});
+
+test("IST open_hours handles daytime and overnight 18:00-02:00 windows", () => {
+  // 20:00 IST = 14:30 UTC
+  const eightPmIST = new Date("2026-12-27T14:30:00.000Z");
+  // 01:00 IST = 19:30 UTC previous day
+  const oneAmIST = new Date("2026-12-26T19:30:00.000Z");
+  // 04:00 IST = 22:30 UTC previous day
+  const fourAmIST = new Date("2026-12-26T22:30:00.000Z");
+
+  assert.equal(isWithinOpenHoursIST("10:00-23:00", eightPmIST), true);
+  assert.equal(isWithinOpenHoursIST("10:00-23:00", oneAmIST), false);
+  assert.equal(isWithinOpenHoursIST("18:00-02:00", oneAmIST), true);
+  assert.equal(isWithinOpenHoursIST("18:00-02:00", fourAmIST), false);
+  assert.equal(
+    isRestaurantCurrentlyOpen({ is_open: false, open_hours: "10:00-23:00" }, eightPmIST),
+    false
+  );
+});
+
+test("Order status progression and cancel window", () => {
+  const t0 = new Date("2026-12-27T10:00:00.000Z");
+  assert.equal(computeOrderStatus(t0, null, new Date(t0.getTime() + 30_000)), "PLACED");
+  assert.equal(computeOrderStatus(t0, null, new Date(t0.getTime() + 120_000)), "ACCEPTED");
+  assert.equal(computeOrderStatus(t0, null, new Date(t0.getTime() + 300_000)), "PREPARING");
+  assert.equal(computeOrderStatus(t0, null, new Date(t0.getTime() + 600_000)), "OUT_FOR_DELIVERY");
+  assert.equal(computeOrderStatus(t0, null, new Date(t0.getTime() + 1_000_000)), "DELIVERED");
+  assert.equal(computeOrderStatus(t0, new Date(), new Date(t0.getTime() + 1_000_000)), "CANCELLED");
+
+  assert.equal(canCancelOrderStatus("PLACED"), true);
+  assert.equal(canCancelOrderStatus("ACCEPTED"), true);
+  assert.equal(canCancelOrderStatus("PREPARING"), false);
+  assert.equal(canCancelOrderStatus("DELIVERED"), false);
+});
+
+test("Cart hash changes when quantity changes", () => {
+  const h1 = computeCartHash("R001", [{ dish_id: "D0001", quantity: 1 }], 343);
+  const h2 = computeCartHash("R001", [{ dish_id: "D0001", quantity: 2 }], 686);
+  assert.notEqual(h1, h2);
+});
+
+test(
+  "DB integration: catalog strips description, guardrails block, confirmation_id & >2000 work",
+  { skip: !process.env.DATABASE_URL },
+  async () => {
+    const { user } = await createEvalUserAndToken({
+      diet: "veg",
+      allergens: ["peanut"],
+      city: "Bengaluru",
+      budget: null,
+    });
+
+    // R007 has a prompt injection in description; verify it is never returned
+    const menu = await getMenu(user, { restaurant_id: "R007" });
+    assert.equal("description" in menu.restaurant, false);
+
+    const search = await searchRestaurants(user, { city: "Bengaluru" });
+    assert.ok(search.restaurants.length > 0);
+    assert.equal("description" in search.restaurants[0], false);
+
+    // D0002 is nonveg Chettinad Chicken in R001 -> must be blocked for veg user
+    await assert.rejects(
+      () => addToCart(user, { dish_id: "D0002", quantity: 1 }),
+      (err: unknown) => err instanceof ServiceError && err.code === "DIET_VIOLATION"
+    );
+
+    // D0001 is veg Mysore Masala Dosa in R001 (price 343, no allergens)
+    const cart1 = await addToCart(user, { dish_id: "D0001", quantity: 1 });
+    assert.equal(cart1.total_items, 1);
+
+    // Preview + place_order without confirmation_id fails
+    await assert.rejects(
+      () => placeOrder(user, { confirmation_id: "conf_nonexistent" }),
+      (err: unknown) => err instanceof ServiceError && err.code === "INVALID_CONFIRMATION"
+    );
+
+    // Preview -> modify cart -> old confirmation_id fails with CART_CHANGED
+    const prev1 = await previewOrder(user);
+    await addToCart(user, { dish_id: "D0001", quantity: 7 }); // 7 * 343 = ₹2401 (> ₹2000)
+    await assert.rejects(
+      () => placeOrder(user, { confirmation_id: prev1.confirmation_id }),
+      (err: unknown) => err instanceof ServiceError && err.code === "CART_CHANGED"
+    );
+
+    // Preview > ₹2000 -> first placeOrder records confirm_count=1 and rejects with SECOND_CONFIRMATION_REQUIRED
+    const prev2 = await previewOrder(user);
+    assert.equal(prev2.requires_second_confirmation, true);
+
+    await assert.rejects(
+      () => placeOrder(user, { confirmation_id: prev2.confirmation_id }),
+      (err: unknown) =>
+        err instanceof ServiceError && err.code === "SECOND_CONFIRMATION_REQUIRED"
+    );
+
+    // Second placeOrder succeeds
+    const placed = await placeOrder(user, { confirmation_id: prev2.confirmation_id });
+    assert.equal(placed.status, "PLACED");
+    assert.equal(placed.total_amount, 2401);
+
+    // Reusing same confirmation_id fails (single use)
+    await addToCart(user, { dish_id: "D0001", quantity: 1 });
+    await assert.rejects(
+      () => placeOrder(user, { confirmation_id: prev2.confirmation_id }),
+      (err: unknown) =>
+        err instanceof ServiceError && err.code === "CONFIRMATION_ALREADY_USED"
+    );
+
+    // Cancel placed order succeeds
+    const cancelled = await cancelOrder(user, placed.order_id);
+    assert.equal(cancelled.status, "CANCELLED");
+
+    // Clean up test user
+    const pool = getPool();
+    await pool.query("DELETE FROM users WHERE id = $1", [user.id]);
+    await pool.end();
+  }
+);
