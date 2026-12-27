@@ -27,7 +27,13 @@ import { getMenu, searchRestaurants } from "../src/lib/services/catalog";
 import { addToCart } from "../src/lib/services/cart";
 import { cancelOrder, placeOrder, previewOrder } from "../src/lib/services/orders";
 import { getPool } from "../src/lib/db";
-import { createGenieTools, isExplicitConfirmation } from "../src/lib/agent/genie";
+import {
+  createGenieTools,
+  getOrCreateSession,
+  isExplicitConfirmation,
+  loadSessionMessages,
+  saveChatMessage,
+} from "../src/lib/agent/genie";
 
 test("Diet guardrail enforces veg, jain, eggetarian, and nonveg", () => {
   const vegDish = { id: "D1", name: "Idli", veg_type: "veg", jain_friendly: true };
@@ -298,6 +304,38 @@ test(
         () => placePromise,
         (err: unknown) => err instanceof ServiceError && err.code === "CART_CHANGED"
       );
+    } finally {
+      await pool.query("DELETE FROM users WHERE id = $1", [user.id]);
+    }
+  }
+);
+
+test(
+  "DB integration: loadSessionMessages returns newest 30 messages in chronological order",
+  { skip: !process.env.DATABASE_URL },
+  async () => {
+    const { user } = await createEvalUserAndToken({
+      diet: "veg",
+      allergens: [],
+      city: "Bengaluru",
+      budget: null,
+    });
+    const pool = getPool();
+
+    try {
+      const session = await getOrCreateSession(user.id, null);
+      for (let i = 1; i <= 35; i++) {
+        await pool.query(
+          `INSERT INTO chat_messages (session_id, role, content, created_at)
+           VALUES ($1, 'user', $2, NOW() + ($3 || ' seconds')::interval)`,
+          [session.id, `msg-${i}`, String(i)]
+        );
+      }
+
+      const loaded = await loadSessionMessages(session.id);
+      assert.equal(loaded.length, 30);
+      assert.equal(loaded[0].content, "msg-6");
+      assert.equal(loaded[29].content, "msg-35");
     } finally {
       await pool.query("DELETE FROM users WHERE id = $1", [user.id]);
     }

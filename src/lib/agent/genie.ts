@@ -112,10 +112,13 @@ export async function getOrCreateSession(
 export async function loadSessionMessages(sessionId: string): Promise<ModelMessage[]> {
   const pool = getPool();
   const res = await pool.query<{ role: "user" | "assistant"; content: string }>(
-    `SELECT role, content FROM chat_messages
-     WHERE session_id = $1
-     ORDER BY created_at ASC
-     LIMIT 30`,
+    `SELECT role, content FROM (
+       SELECT role, content, created_at FROM chat_messages
+       WHERE session_id = $1
+       ORDER BY created_at DESC
+       LIMIT 30
+     ) sub
+     ORDER BY created_at ASC`,
     [sessionId]
   );
   return res.rows.map((r) => ({ role: r.role, content: r.content }));
