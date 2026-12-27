@@ -173,49 +173,52 @@ test(
     assert.ok(search.restaurants.length > 0);
     assert.equal("description" in search.restaurants[0], false);
 
+    // Deterministic 8 PM IST timestamp so 10:00-23:00 restaurants are open 24/7 during tests
+    const openNow = new Date("2026-12-27T14:30:00.000Z");
+
     // D0002 is nonveg Chettinad Chicken in R001 -> must be blocked for veg user
     await assert.rejects(
-      () => addToCart(user, { dish_id: "D0002", quantity: 1 }),
+      () => addToCart(user, { dish_id: "D0002", quantity: 1, now: openNow }),
       (err: unknown) => err instanceof ServiceError && err.code === "DIET_VIOLATION"
     );
 
     // D0001 is veg Mysore Masala Dosa in R001 (price 343, no allergens)
-    const cart1 = await addToCart(user, { dish_id: "D0001", quantity: 1 });
+    const cart1 = await addToCart(user, { dish_id: "D0001", quantity: 1, now: openNow });
     assert.equal(cart1.total_items, 1);
 
     // Preview + place_order without confirmation_id fails
     await assert.rejects(
-      () => placeOrder(user, { confirmation_id: "conf_nonexistent" }),
+      () => placeOrder(user, { confirmation_id: "conf_nonexistent", now: openNow }),
       (err: unknown) => err instanceof ServiceError && err.code === "INVALID_CONFIRMATION"
     );
 
     // Preview -> modify cart -> old confirmation_id fails with CART_CHANGED
-    const prev1 = await previewOrder(user);
-    await addToCart(user, { dish_id: "D0001", quantity: 7 }); // 7 * 343 = ₹2401 (> ₹2000)
+    const prev1 = await previewOrder(user, { now: openNow });
+    await addToCart(user, { dish_id: "D0001", quantity: 7, now: openNow }); // 7 * 343 = ₹2401 (> ₹2000)
     await assert.rejects(
-      () => placeOrder(user, { confirmation_id: prev1.confirmation_id }),
+      () => placeOrder(user, { confirmation_id: prev1.confirmation_id, now: openNow }),
       (err: unknown) => err instanceof ServiceError && err.code === "CART_CHANGED"
     );
 
     // Preview > ₹2000 -> first placeOrder records confirm_count=1 and rejects with SECOND_CONFIRMATION_REQUIRED
-    const prev2 = await previewOrder(user);
+    const prev2 = await previewOrder(user, { now: openNow });
     assert.equal(prev2.requires_second_confirmation, true);
 
     await assert.rejects(
-      () => placeOrder(user, { confirmation_id: prev2.confirmation_id }),
+      () => placeOrder(user, { confirmation_id: prev2.confirmation_id, now: openNow }),
       (err: unknown) =>
         err instanceof ServiceError && err.code === "SECOND_CONFIRMATION_REQUIRED"
     );
 
     // Second placeOrder succeeds
-    const placed = await placeOrder(user, { confirmation_id: prev2.confirmation_id });
+    const placed = await placeOrder(user, { confirmation_id: prev2.confirmation_id, now: openNow });
     assert.equal(placed.status, "PLACED");
     assert.equal(placed.total_amount, 2401);
 
     // Reusing same confirmation_id fails (single use)
-    await addToCart(user, { dish_id: "D0001", quantity: 1 });
+    await addToCart(user, { dish_id: "D0001", quantity: 1, now: openNow });
     await assert.rejects(
-      () => placeOrder(user, { confirmation_id: prev2.confirmation_id }),
+      () => placeOrder(user, { confirmation_id: prev2.confirmation_id, now: openNow }),
       (err: unknown) =>
         err instanceof ServiceError && err.code === "CONFIRMATION_ALREADY_USED"
     );
@@ -227,6 +230,55 @@ test(
     // Clean up test user
     const pool = getPool();
     await pool.query("DELETE FROM users WHERE id = $1", [user.id]);
-    await pool.end();
   }
 );
+
+test(
+  "DB integration: placeOrder locks cart row and reads cart inside same transaction",
+  { skip: !process.env.DATABASE_URL },
+  async () => {
+    const { user } = await createEvalUserAndToken({
+      diet: "veg",
+      allergens: [],
+      city: "Bengaluru",
+      budget: null,
+    });
+    const pool = getPool();
+
+    try {
+      const openNow = new Date("2026-12-27T14:30:00.000Z");
+      await addToCart(user, { dish_id: "D0001", quantity: 1, now: openNow });
+      const prev = await previewOrder(user, { now: openNow });
+
+      // Hold a row lock on carts, mutate cart_items, commit after 250ms
+      const lockClient = await pool.connect();
+      await lockClient.query("BEGIN");
+      const cRes = await lockClient.query<{ id: string }>(
+        "SELECT id FROM carts WHERE user_id = $1 FOR UPDATE",
+        [user.id]
+      );
+      await lockClient.query(
+        "UPDATE cart_items SET quantity = 2 WHERE cart_id = $1 AND dish_id = 'D0001'",
+        [cRes.rows[0].id]
+      );
+
+      const placePromise = placeOrder(user, { confirmation_id: prev.confirmation_id, now: openNow });
+      await new Promise((r) => setTimeout(r, 250));
+      await lockClient.query("COMMIT");
+      lockClient.release();
+
+      await assert.rejects(
+        () => placePromise,
+        (err: unknown) => err instanceof ServiceError && err.code === "CART_CHANGED"
+      );
+    } finally {
+      await pool.query("DELETE FROM users WHERE id = $1", [user.id]);
+    }
+  }
+);
+
+test.after(async () => {
+  if (process.env.DATABASE_URL) {
+    await getPool().end();
+  }
+});

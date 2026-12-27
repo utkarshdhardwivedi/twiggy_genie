@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { getPool } from "@/lib/db";
 import { UserProfile } from "./auth";
-import { CartDTO, viewCart } from "./cart";
+import { CartDTO, loadCartWithClient, viewCart } from "./cart";
 import {
   canCancelOrderStatus,
   checkAllergens,
@@ -42,9 +42,9 @@ export interface OrderDTO {
 
 export async function previewOrder(
   user: UserProfile,
-  options: { max_total?: number; ignore_default_budget?: boolean } = {}
+  options: { max_total?: number; ignore_default_budget?: boolean; now?: Date } = {}
 ): Promise<OrderPreviewDTO> {
-  const cart = await viewCart(user);
+  const cart = await viewCart(user, options.now);
   if (!cart.restaurant_id || cart.items.length === 0) {
     throw new ServiceError("EMPTY_CART", "Your cart is empty.", 400);
   }
@@ -55,7 +55,7 @@ export async function previewOrder(
     [cart.restaurant_id]
   );
   const rest = restRes.rows[0];
-  if (!rest || !isRestaurantCurrentlyOpen(rest)) {
+  if (!rest || !isRestaurantCurrentlyOpen(rest, options.now)) {
     throw new ServiceError(
       "RESTAURANT_CLOSED",
       `Restaurant "${cart.restaurant_name}" is currently closed.`,
@@ -126,7 +126,7 @@ export async function previewOrder(
  */
 export async function placeOrder(
   user: UserProfile,
-  input: { confirmation_id: string; delivery_address?: string }
+  input: { confirmation_id: string; delivery_address?: string; now?: Date }
 ): Promise<OrderDTO> {
   if (!input.confirmation_id?.trim()) {
     throw new ServiceError(
@@ -136,16 +136,17 @@ export async function placeOrder(
     );
   }
 
-  const cart = await viewCart(user);
-  if (!cart.restaurant_id || cart.items.length === 0) {
-    throw new ServiceError("EMPTY_CART", "Your cart is empty.", 400);
-  }
-
   const pool = getPool();
   const client = await pool.connect();
 
   try {
     await client.query("BEGIN");
+
+    // Lock the cart row and read the cart inside the same transaction
+    const cart = await loadCartWithClient(client, user, { lock: true, now: input.now });
+    if (!cart.restaurant_id || cart.items.length === 0) {
+      throw new ServiceError("EMPTY_CART", "Your cart is empty.", 400);
+    }
 
     const confRes = await client.query<{
       id: string;
@@ -213,7 +214,7 @@ export async function placeOrder(
       [cart.restaurant_id]
     );
     const rest = restRes.rows[0];
-    if (!rest || !isRestaurantCurrentlyOpen(rest)) {
+    if (!rest || !isRestaurantCurrentlyOpen(rest, input.now)) {
       throw new ServiceError(
         "RESTAURANT_CLOSED",
         `Restaurant "${cart.restaurant_name}" is currently closed.`,

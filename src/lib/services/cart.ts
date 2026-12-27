@@ -1,3 +1,4 @@
+import { PoolClient } from "pg";
 import { getPool } from "@/lib/db";
 import { UserProfile } from "./auth";
 import {
@@ -31,9 +32,13 @@ export interface CartDTO {
   active_budget: number | null;
 }
 
-export async function viewCart(user: UserProfile): Promise<CartDTO> {
-  const pool = getPool();
-  const cartRes = await pool.query<{
+export async function loadCartWithClient(
+  client: PoolClient,
+  user: UserProfile,
+  options: { lock?: boolean; now?: Date } = {}
+): Promise<CartDTO & { cart_id: string | null }> {
+  const lockClause = options.lock ? "FOR UPDATE OF c" : "";
+  const cartRes = await client.query<{
     id: string;
     restaurant_id: string | null;
     restaurant_name: string | null;
@@ -45,13 +50,15 @@ export async function viewCart(user: UserProfile): Promise<CartDTO> {
     `SELECT c.id, c.restaurant_id, r.name AS restaurant_name, r.lat, r.lng, r.is_open, r.open_hours
      FROM carts c
      LEFT JOIN restaurants r ON r.id = c.restaurant_id
-     WHERE c.user_id = $1`,
+     WHERE c.user_id = $1
+     ${lockClause}`,
     [user.id]
   );
 
   const cart = cartRes.rows[0];
   if (!cart || !cart.restaurant_id) {
     return {
+      cart_id: cart?.id ?? null,
       restaurant_id: null,
       restaurant_name: null,
       currently_open: null,
@@ -63,7 +70,7 @@ export async function viewCart(user: UserProfile): Promise<CartDTO> {
     };
   }
 
-  const itemsRes = await pool.query<{
+  const itemsRes = await client.query<{
     dish_id: string;
     name: string;
     quantity: number;
@@ -84,6 +91,7 @@ export async function viewCart(user: UserProfile): Promise<CartDTO> {
 
   if (itemsRes.rows.length === 0) {
     return {
+      cart_id: cart.id,
       restaurant_id: null,
       restaurant_name: null,
       currently_open: null,
@@ -109,14 +117,18 @@ export async function viewCart(user: UserProfile): Promise<CartDTO> {
       : 10;
 
   return {
+    cart_id: cart.id,
     restaurant_id: cart.restaurant_id,
     restaurant_name: cart.restaurant_name,
     currently_open:
       cart.is_open !== null && cart.open_hours !== null
-        ? isRestaurantCurrentlyOpen({
-            is_open: cart.is_open,
-            open_hours: cart.open_hours,
-          })
+        ? isRestaurantCurrentlyOpen(
+            {
+              is_open: cart.is_open,
+              open_hours: cart.open_hours,
+            },
+            options.now
+          )
         : null,
     items,
     total_items: totalItems,
@@ -124,6 +136,17 @@ export async function viewCart(user: UserProfile): Promise<CartDTO> {
     eta_minutes: maxPrep + travel,
     active_budget: user.default_budget,
   };
+}
+
+export async function viewCart(user: UserProfile, now?: Date): Promise<CartDTO> {
+  const pool = getPool();
+  const client = await pool.connect();
+  try {
+    const { cart_id: _, ...cart } = await loadCartWithClient(client, user, { now });
+    return cart;
+  } finally {
+    client.release();
+  }
 }
 
 /**
@@ -136,6 +159,7 @@ export async function addToCart(
     dish_id: string;
     quantity: number;
     ignore_default_budget?: boolean;
+    now?: Date;
   }
 ): Promise<CartDTO> {
   const qty = Math.trunc(input.quantity);
@@ -212,7 +236,7 @@ export async function addToCart(
       throw new ServiceError("DISH_NOT_FOUND", `Dish "${input.dish_id}" was not found.`, 404);
     }
 
-    if (!isRestaurantCurrentlyOpen({ is_open: dish.is_open, open_hours: dish.open_hours })) {
+    if (!isRestaurantCurrentlyOpen({ is_open: dish.is_open, open_hours: dish.open_hours }, input.now)) {
       throw new ServiceError(
         "RESTAURANT_CLOSED",
         `Restaurant "${dish.rest_name}" (${dish.restaurant_id}) is currently closed.`,
