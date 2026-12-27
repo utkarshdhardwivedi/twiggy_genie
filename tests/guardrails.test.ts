@@ -26,6 +26,7 @@ import { getMenu, searchRestaurants } from "../src/lib/services/catalog";
 import { addToCart } from "../src/lib/services/cart";
 import { cancelOrder, placeOrder, previewOrder } from "../src/lib/services/orders";
 import { getPool } from "../src/lib/db";
+import { isExplicitConfirmation } from "../src/lib/agent/genie";
 
 test("Diet guardrail enforces veg, jain, eggetarian, and nonveg", () => {
   const vegDish = { id: "D1", name: "Idli", veg_type: "veg", jain_friendly: true };
@@ -93,6 +94,16 @@ test("Cart hash changes when quantity changes", () => {
   const h1 = computeCartHash("R001", [{ dish_id: "D0001", quantity: 1 }], 343);
   const h2 = computeCartHash("R001", [{ dish_id: "D0001", quantity: 2 }], 686);
   assert.notEqual(h1, h2);
+});
+
+test("Chat confirmation parser rejects edits like 'yes, but change X'", () => {
+  assert.equal(isExplicitConfirmation("yes"), true);
+  assert.equal(isExplicitConfirmation("Yes, go ahead!"), false);
+  assert.equal(isExplicitConfirmation("go ahead"), true);
+  assert.equal(isExplicitConfirmation("confirm"), true);
+  assert.equal(isExplicitConfirmation("yes, but change the spice"), false);
+  assert.equal(isExplicitConfirmation("yes, swap it for dosa"), false);
+  assert.equal(isExplicitConfirmation("no wait"), false);
 });
 
 test(
