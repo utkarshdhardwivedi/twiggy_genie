@@ -81,10 +81,14 @@ CREATE TABLE IF NOT EXISTS order_confirmations (
   total_amount INTEGER NOT NULL,
   requires_second_confirmation BOOLEAN NOT NULL DEFAULT FALSE,
   confirm_count INTEGER NOT NULL DEFAULT 0,
+  first_confirm_at TIMESTAMPTZ,
   used_at TIMESTAMPTZ,
   expires_at TIMESTAMPTZ NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE order_confirmations
+  ADD COLUMN IF NOT EXISTS first_confirm_at TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS orders (
   id TEXT PRIMARY KEY,

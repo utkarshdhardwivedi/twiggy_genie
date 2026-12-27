@@ -155,10 +155,12 @@ export async function placeOrder(
       total_amount: number;
       requires_second_confirmation: boolean;
       confirm_count: number;
+      first_confirm_at: Date | null;
       used_at: Date | null;
       expires_at: Date;
     }>(
-      `SELECT id, user_id, cart_hash, total_amount, requires_second_confirmation, confirm_count, used_at, expires_at
+      `SELECT id, user_id, cart_hash, total_amount, requires_second_confirmation,
+              confirm_count, first_confirm_at, used_at, expires_at
        FROM order_confirmations
        WHERE id = $1
        FOR UPDATE`,
@@ -239,19 +241,38 @@ export async function placeOrder(
     // Server-side ₹2,000 second confirmation enforcement (model cannot bypass via a flag)
     if (conf.requires_second_confirmation && conf.confirm_count < 1) {
       await client.query(
-        `UPDATE order_confirmations SET confirm_count = 1 WHERE id = $1`,
+        `UPDATE order_confirmations SET confirm_count = 1, first_confirm_at = NOW() WHERE id = $1`,
         [conf.id]
       );
       await client.query("COMMIT");
       throw new ServiceError(
         "SECOND_CONFIRMATION_REQUIRED",
-        `Order total ₹${conf.total_amount} exceeds ₹2,000. First confirmation recorded; a second explicit user confirmation is required.`,
+        `Order total ₹${conf.total_amount} exceeds ₹2,000. First confirmation recorded; ask the user to explicitly confirm again before retrying.`,
         409,
         {
           confirmation_id: conf.id,
           total_amount: conf.total_amount,
           confirmations_received: 1,
           confirmations_required: 2,
+          retry_after_seconds: 5,
+        }
+      );
+    }
+
+    if (
+      conf.requires_second_confirmation &&
+      conf.first_confirm_at &&
+      Date.now() - conf.first_confirm_at.getTime() < 5000
+    ) {
+      const remainingMs = 5000 - (Date.now() - conf.first_confirm_at.getTime());
+      throw new ServiceError(
+        "CONFIRMATION_COOLDOWN",
+        `Order total ₹${conf.total_amount} exceeds ₹2,000. Wait for explicit user confirmation (at least ${Math.ceil(remainingMs / 1000)}s) before calling place_order again.`,
+        409,
+        {
+          confirmation_id: conf.id,
+          total_amount: conf.total_amount,
+          retry_after_seconds: Math.ceil(remainingMs / 1000),
         }
       );
     }

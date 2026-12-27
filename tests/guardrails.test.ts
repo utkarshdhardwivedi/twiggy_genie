@@ -210,7 +210,19 @@ test(
         err instanceof ServiceError && err.code === "SECOND_CONFIRMATION_REQUIRED"
     );
 
-    // Second placeOrder succeeds
+    // Immediate retry must be blocked by CONFIRMATION_COOLDOWN
+    await assert.rejects(
+      () => placeOrder(user, { confirmation_id: prev2.confirmation_id, now: openNow }),
+      (err: unknown) =>
+        err instanceof ServiceError && err.code === "CONFIRMATION_COOLDOWN"
+    );
+
+    // After 5s cooldown elapses, second placeOrder succeeds
+    const pool = getPool();
+    await pool.query(
+      "UPDATE order_confirmations SET first_confirm_at = NOW() - INTERVAL '6 seconds' WHERE id = $1",
+      [prev2.confirmation_id]
+    );
     const placed = await placeOrder(user, { confirmation_id: prev2.confirmation_id, now: openNow });
     assert.equal(placed.status, "PLACED");
     assert.equal(placed.total_amount, 2401);
@@ -228,7 +240,6 @@ test(
     assert.equal(cancelled.status, "CANCELLED");
 
     // Clean up test user
-    const pool = getPool();
     await pool.query("DELETE FROM users WHERE id = $1", [user.id]);
   }
 );
