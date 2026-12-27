@@ -27,6 +27,8 @@ import { getMenu, searchRestaurants } from "../src/lib/services/catalog";
 import { addToCart } from "../src/lib/services/cart";
 import { cancelOrder, placeOrder, previewOrder } from "../src/lib/services/orders";
 import { getPool } from "../src/lib/db";
+import { POST as mcpPost } from "../src/app/mcp/route";
+import { NextRequest } from "next/server";
 import {
   createGenieTools,
   getOrCreateSession,
@@ -179,6 +181,53 @@ test(
       );
       assert.equal(dbRow.rows[0].pending_step, "none");
       assert.equal(dbRow.rows[0].pending_confirmation_id, null);
+    } finally {
+      await pool.query("DELETE FROM users WHERE id = $1", [user.id]);
+    }
+  }
+);
+
+test(
+  "DB integration: all 8 MCP tools expose outputSchema and return structuredContent",
+  { skip: !process.env.DATABASE_URL },
+  async () => {
+    const { user, token } = await createEvalUserAndToken({
+      diet: "veg",
+      allergens: [],
+      city: "Bengaluru",
+      budget: null,
+    });
+    const pool = getPool();
+
+    async function callMcp(method: string, params: Record<string, unknown>, id: number) {
+      const req = new NextRequest("http://localhost:3000/mcp", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+      });
+      const res = await mcpPost(req);
+      return res.json();
+    }
+
+    try {
+      const listRes = await callMcp("tools/list", {}, 1);
+      const tools = listRes.result.tools as Array<{ name: string; outputSchema?: unknown }>;
+      assert.equal(tools.length, 8);
+      for (const t of tools) {
+        assert.ok(t.outputSchema, `Tool ${t.name} is missing outputSchema`);
+      }
+
+      const callRes = await callMcp(
+        "tools/call",
+        { name: "view_cart", arguments: {} },
+        2
+      );
+      assert.ok(callRes.result.structuredContent, "view_cart missing structuredContent");
+      assert.equal(callRes.result.structuredContent.total_items, 0);
     } finally {
       await pool.query("DELETE FROM users WHERE id = $1", [user.id]);
     }

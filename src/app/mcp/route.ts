@@ -10,11 +10,89 @@ import { ServiceError } from "@/lib/services/guardrails";
 
 export const dynamic = "force-dynamic";
 
-function okResult(data: unknown) {
+function okResult(data: Record<string, unknown>) {
   return {
     content: [{ type: "text" as const, text: JSON.stringify(data) }],
+    structuredContent: data,
   };
 }
+
+const RestaurantOutputSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  city: z.string(),
+  cuisine: z.string(),
+  lat: z.number(),
+  lng: z.number(),
+  rating: z.number(),
+  open_hours: z.string(),
+  is_open: z.boolean(),
+  currently_open: z.boolean(),
+  price_band: z.number(),
+  travel_minutes: z.number(),
+  estimated_eta_minutes: z.number(),
+});
+
+const DishOutputSchema = z.object({
+  id: z.string(),
+  restaurant_id: z.string(),
+  name: z.string(),
+  veg_type: z.enum(["veg", "egg", "nonveg"]),
+  jain_friendly: z.boolean(),
+  spice_level: z.number(),
+  allergens: z.array(z.string()),
+  price: z.number(),
+  prep_minutes: z.number(),
+  rating: z.number(),
+  eta_minutes: z.number(),
+  diet_ok: z.boolean(),
+  allergen_safe: z.boolean(),
+  blocked_reasons: z.array(z.string()),
+});
+
+const CartItemOutputSchema = z.object({
+  dish_id: z.string(),
+  name: z.string(),
+  quantity: z.number(),
+  unit_price: z.number(),
+  line_total: z.number(),
+  veg_type: z.string(),
+  jain_friendly: z.boolean(),
+  allergens: z.array(z.string()),
+  prep_minutes: z.number(),
+});
+
+const CartOutputShape = {
+  restaurant_id: z.string().nullable(),
+  restaurant_name: z.string().nullable(),
+  currently_open: z.boolean().nullable(),
+  items: z.array(CartItemOutputSchema),
+  total_items: z.number(),
+  total_amount: z.number(),
+  eta_minutes: z.number().nullable(),
+  active_budget: z.number().nullable(),
+};
+
+const OrderOutputShape = {
+  order_id: z.string(),
+  restaurant_id: z.string(),
+  restaurant_name: z.string(),
+  items: z.array(CartItemOutputSchema),
+  total_amount: z.number(),
+  delivery_address: z.string(),
+  eta_minutes: z.number(),
+  status: z.enum([
+    "PLACED",
+    "ACCEPTED",
+    "PREPARING",
+    "OUT_FOR_DELIVERY",
+    "DELIVERED",
+    "CANCELLED",
+  ]),
+  can_cancel: z.boolean(),
+  created_at: z.string(),
+  cancelled_at: z.string().nullable(),
+};
 
 function errResult(err: unknown) {
   if (err instanceof ServiceError) {
@@ -61,6 +139,10 @@ function createMcpServerForUser(user: UserProfile): McpServer {
         open_now: z.boolean().optional().describe("Only currently open restaurants"),
         limit: z.number().int().min(1).max(50).optional(),
       },
+      outputSchema: {
+        restaurants: z.array(RestaurantOutputSchema),
+        total_matches: z.number(),
+      },
     },
     async (args) => {
       try {
@@ -86,6 +168,10 @@ function createMcpServerForUser(user: UserProfile): McpServer {
         max_spice: z.number().int().min(0).max(5).optional(),
         query: z.string().optional().describe("Filter dishes by name"),
       },
+      outputSchema: {
+        restaurant: RestaurantOutputSchema,
+        dishes: z.array(DishOutputSchema),
+      },
     },
     async (args) => {
       try {
@@ -110,11 +196,12 @@ function createMcpServerForUser(user: UserProfile): McpServer {
           .max(50)
           .describe("Target quantity (0 removes the item)"),
       },
+      outputSchema: CartOutputShape,
     },
     async (args) => {
       try {
         return okResult(
-          await addToCart(user, { dish_id: args.dish_id, quantity: args.quantity })
+          (await addToCart(user, { dish_id: args.dish_id, quantity: args.quantity })) as unknown as Record<string, unknown>
         );
       } catch (err) {
         return errResult(err);
@@ -127,10 +214,11 @@ function createMcpServerForUser(user: UserProfile): McpServer {
     {
       description: "View the current user's cart items, total amount, and ETA.",
       inputSchema: {},
+      outputSchema: CartOutputShape,
     },
     async () => {
       try {
-        return okResult(await viewCart(user));
+        return okResult((await viewCart(user)) as unknown as Record<string, unknown>);
       } catch (err) {
         return errResult(err);
       }
@@ -143,10 +231,22 @@ function createMcpServerForUser(user: UserProfile): McpServer {
       description:
         "Preview the current cart and generate a single-use, expiring confirmation_id required by place_order.",
       inputSchema: {},
+      outputSchema: {
+        confirmation_id: z.string(),
+        restaurant_id: z.string(),
+        restaurant_name: z.string(),
+        items: z.array(CartItemOutputSchema),
+        total_amount: z.number(),
+        eta_minutes: z.number(),
+        delivery_address: z.string(),
+        requires_second_confirmation: z.boolean(),
+        confirmations_received: z.number(),
+        expires_at: z.string(),
+      },
     },
     async () => {
       try {
-        return okResult(await previewOrder(user));
+        return okResult((await previewOrder(user)) as unknown as Record<string, unknown>);
       } catch (err) {
         return errResult(err);
       }
@@ -162,10 +262,11 @@ function createMcpServerForUser(user: UserProfile): McpServer {
         confirmation_id: z.string().min(1).describe("confirmation_id from preview_order"),
         delivery_address: z.string().optional().describe("Optional delivery address override"),
       },
+      outputSchema: OrderOutputShape,
     },
     async (args) => {
       try {
-        return okResult(await placeOrder(user, args));
+        return okResult((await placeOrder(user, args)) as unknown as Record<string, unknown>);
       } catch (err) {
         return errResult(err);
       }
@@ -179,10 +280,11 @@ function createMcpServerForUser(user: UserProfile): McpServer {
       inputSchema: {
         order_id: z.string().min(1).describe("Order ID, e.g. ORD-1234ABCD"),
       },
+      outputSchema: OrderOutputShape,
     },
     async (args) => {
       try {
-        return okResult(await trackOrder(user, args.order_id));
+        return okResult((await trackOrder(user, args.order_id)) as unknown as Record<string, unknown>);
       } catch (err) {
         return errResult(err);
       }
@@ -196,10 +298,11 @@ function createMcpServerForUser(user: UserProfile): McpServer {
       inputSchema: {
         order_id: z.string().min(1).describe("Order ID to cancel"),
       },
+      outputSchema: OrderOutputShape,
     },
     async (args) => {
       try {
-        return okResult(await cancelOrder(user, args.order_id));
+        return okResult((await cancelOrder(user, args.order_id)) as unknown as Record<string, unknown>);
       } catch (err) {
         return errResult(err);
       }
