@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { NextRequest } from "next/server";
 import { getPool } from "@/lib/db";
-import { normalizeAllergens } from "./guardrails";
+import { normalizeAllergens, ServiceError } from "./guardrails";
 
 export type Diet = "veg" | "jain" | "eggetarian" | "nonveg";
 
@@ -30,18 +30,31 @@ export interface UserProfile {
   is_eval: boolean;
 }
 
+const CITY_ALIASES: Record<string, string> = {
+  bangalore: "Bengaluru",
+};
+
 export function getCityCoords(city: string): { lat: number; lng: number } {
-  const match = Object.entries(CITY_COORDS).find(
-    ([k]) => k.toLowerCase() === city.trim().toLowerCase()
-  );
-  return match ? match[1] : CITY_COORDS.Bengaluru;
+  const canonical = normalizeCity(city);
+  return CITY_COORDS[canonical] ?? CITY_COORDS.Bengaluru;
 }
 
 export function normalizeCity(city: string): string {
-  const match = Object.keys(CITY_COORDS).find(
-    (k) => k.toLowerCase() === city.trim().toLowerCase()
-  );
-  return match ?? city.trim();
+  const trimmed = city.trim();
+  const lower = trimmed.toLowerCase();
+  if (CITY_ALIASES[lower]) {
+    return CITY_ALIASES[lower];
+  }
+  const match = Object.keys(CITY_COORDS).find((k) => k.toLowerCase() === lower);
+  if (!match) {
+    throw new ServiceError(
+      "UNSUPPORTED_CITY",
+      `City "${trimmed}" is not supported. Supported cities: ${Object.keys(CITY_COORDS).join(", ")}.`,
+      400,
+      { city: trimmed, supported_cities: Object.keys(CITY_COORDS) }
+    );
+  }
+  return match;
 }
 
 export function hashPassword(password: string): string {

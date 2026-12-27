@@ -22,7 +22,7 @@ import {
   normalizeAllergens,
   ServiceError,
 } from "../src/lib/services/guardrails";
-import { createEvalUserAndToken } from "../src/lib/services/auth";
+import { createEvalUserAndToken, normalizeCity } from "../src/lib/services/auth";
 import { getMenu, searchRestaurants } from "../src/lib/services/catalog";
 import { addToCart } from "../src/lib/services/cart";
 import { cancelOrder, placeOrder, previewOrder } from "../src/lib/services/orders";
@@ -56,6 +56,16 @@ test("Allergen guardrail blocks matching allergens case-insensitively", () => {
     (err: unknown) => err instanceof ServiceError && err.code === "ALLERGEN_VIOLATION"
   );
   assert.doesNotThrow(() => checkAllergens(["shellfish", "soy"], dish));
+});
+
+test("normalizeCity accepts Bangalore -> Bengaluru and rejects unsupported cities with 400", () => {
+  assert.equal(normalizeCity("bangalore"), "Bengaluru");
+  assert.equal(normalizeCity("Mumbai"), "Mumbai");
+  assert.throws(
+    () => normalizeCity("Gotham"),
+    (err: unknown) =>
+      err instanceof ServiceError && err.code === "UNSUPPORTED_CITY" && err.status === 400
+  );
 });
 
 test("normalizeAllergens expands aliases like nuts and rejects unknown allergens with 400", () => {
@@ -180,6 +190,12 @@ test(
     await assert.rejects(
       () => addToCart(user, { dish_id: "D0002", quantity: 1, now: openNow }),
       (err: unknown) => err instanceof ServiceError && err.code === "DIET_VIOLATION"
+    );
+
+    // R002 is in Mumbai -> D0026 (first dish of R002) must be blocked for Bengaluru user
+    await assert.rejects(
+      () => addToCart(user, { dish_id: "D0026", quantity: 1, now: openNow }),
+      (err: unknown) => err instanceof ServiceError && err.code === "CROSS_CITY_ORDER"
     );
 
     // D0001 is veg Mysore Masala Dosa in R001 (price 343, no allergens)

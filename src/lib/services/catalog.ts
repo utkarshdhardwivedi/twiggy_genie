@@ -1,5 +1,5 @@
 import { getPool } from "@/lib/db";
-import { UserProfile } from "./auth";
+import { normalizeCity, UserProfile } from "./auth";
 import {
   computeTravelMinutes,
   findMatchedAllergens,
@@ -62,7 +62,7 @@ export async function searchRestaurants(
   input: SearchRestaurantsInput = {}
 ): Promise<{ restaurants: RestaurantDTO[]; total_matches: number }> {
   const pool = getPool();
-  const targetCity = input.city?.trim() || user.city;
+  const targetCity = input.city?.trim() ? normalizeCity(input.city) : user.city;
 
   const conditions: string[] = ["LOWER(r.city) = LOWER($1)"];
   const params: unknown[] = [targetCity];

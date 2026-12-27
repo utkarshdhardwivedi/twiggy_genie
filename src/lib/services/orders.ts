@@ -50,12 +50,19 @@ export async function previewOrder(
   }
 
   const pool = getPool();
-  const restRes = await pool.query<{ id: string; name: string; is_open: boolean; open_hours: string }>(
-    `SELECT id, name, is_open, open_hours FROM restaurants WHERE id = $1`,
+  const restRes = await pool.query<{ id: string; name: string; city: string; is_open: boolean; open_hours: string }>(
+    `SELECT id, name, city, is_open, open_hours FROM restaurants WHERE id = $1`,
     [cart.restaurant_id]
   );
   const rest = restRes.rows[0];
-  if (!rest || !isRestaurantCurrentlyOpen(rest, options.now)) {
+  if (!rest || rest.city.toLowerCase() !== user.city.toLowerCase()) {
+    throw new ServiceError(
+      "CROSS_CITY_ORDER",
+      `Restaurant "${cart.restaurant_name}" does not deliver to ${user.city}.`,
+      400
+    );
+  }
+  if (!isRestaurantCurrentlyOpen(rest, options.now)) {
     throw new ServiceError(
       "RESTAURANT_CLOSED",
       `Restaurant "${cart.restaurant_name}" is currently closed.`,
@@ -210,13 +217,20 @@ export async function placeOrder(
       );
     }
 
-    // Re-check restaurant open + diet + allergens
-    const restRes = await client.query<{ id: string; name: string; is_open: boolean; open_hours: string }>(
-      `SELECT id, name, is_open, open_hours FROM restaurants WHERE id = $1`,
+    // Re-check restaurant city + open + diet + allergens
+    const restRes = await client.query<{ id: string; name: string; city: string; is_open: boolean; open_hours: string }>(
+      `SELECT id, name, city, is_open, open_hours FROM restaurants WHERE id = $1`,
       [cart.restaurant_id]
     );
     const rest = restRes.rows[0];
-    if (!rest || !isRestaurantCurrentlyOpen(rest, input.now)) {
+    if (!rest || rest.city.toLowerCase() !== user.city.toLowerCase()) {
+      throw new ServiceError(
+        "CROSS_CITY_ORDER",
+        `Restaurant "${cart.restaurant_name}" does not deliver to ${user.city}.`,
+        400
+      );
+    }
+    if (!isRestaurantCurrentlyOpen(rest, input.now)) {
       throw new ServiceError(
         "RESTAURANT_CLOSED",
         `Restaurant "${cart.restaurant_name}" is currently closed.`,

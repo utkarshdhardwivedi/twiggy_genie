@@ -220,11 +220,12 @@ export async function addToCart(
       allergens: string[];
       price: number;
       rest_name: string;
+      rest_city: string;
       is_open: boolean;
       open_hours: string;
     }>(
       `SELECT d.id, d.restaurant_id, d.name, d.veg_type, d.jain_friendly, d.allergens, d.price,
-              r.name AS rest_name, r.is_open, r.open_hours
+              r.name AS rest_name, r.city AS rest_city, r.is_open, r.open_hours
        FROM dishes d
        JOIN restaurants r ON r.id = d.restaurant_id
        WHERE d.id = $1`,
@@ -234,6 +235,15 @@ export async function addToCart(
     const dish = dishRes.rows[0];
     if (!dish) {
       throw new ServiceError("DISH_NOT_FOUND", `Dish "${input.dish_id}" was not found.`, 404);
+    }
+
+    if (dish.rest_city.toLowerCase() !== user.city.toLowerCase()) {
+      throw new ServiceError(
+        "CROSS_CITY_ORDER",
+        `Restaurant "${dish.rest_name}" (${dish.restaurant_id}) is in ${dish.rest_city}, which does not deliver to your city (${user.city}).`,
+        400,
+        { restaurant_city: dish.rest_city, user_city: user.city }
+      );
     }
 
     if (!isRestaurantCurrentlyOpen({ is_open: dish.is_open, open_hours: dish.open_hours }, input.now)) {
