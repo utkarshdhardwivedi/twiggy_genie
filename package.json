@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "next lint",
     "db:seed": "tsx scripts/seed.ts",
-    "test": "tsx --test tests/guardrails.test.ts"
+    "test": "tsx --test tests/guardrails.test.ts",
+    "eval": "tsx scripts/eval.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.149",
